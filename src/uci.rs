@@ -9,9 +9,11 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Move, Position, zobrist::Zobrist128};
 
 use crate::moves;
+use crate::repetition::RepHistory;
 use crate::search::{INF, MATE_BOUND, MATE_SCORE, negamax};
 use crate::tt::{self, TTBound, TTEntry, TranspositionTable, shakmaty_move_to_u16};
 
+/// Parameters parsed from a UCI `go` command.
 #[derive(Default, Clone, Copy)]
 struct GoParams {
     depth: Option<u32>,
@@ -23,10 +25,13 @@ struct GoParams {
     infinite: bool,
 }
 
+/// Compute the time budget for the current search, or `None` if unbounded.
 fn compute_budget(pos: &Chess, params: GoParams) -> Option<Duration> {
+    // Infinite search: rely solely on external `stop`.
     if params.infinite {
         return None;
     }
+    // Fixed time control leaves a small safety margin so we answer in time.
     if let Some(ms) = params.movetime_ms {
         return Some(Duration::from_millis(ms.saturating_sub(10).max(1)));
     }
@@ -44,7 +49,9 @@ fn compute_budget(pos: &Chess, params: GoParams) -> Option<Duration> {
     Some(Duration::from_millis(safe))
 }
 
+/// Format an internal score as a UCI `score` field (mate distance or centipawns).
 fn format_score(score: i32) -> String {
+    // Scores near MATE_SCORE encode a forced mate rather than material.
     if score.abs() >= MATE_SCORE - 256 {
         let plies = MATE_BOUND - score.abs();
         let mate_in = ((plies + 1) / 2).max(1);
@@ -58,8 +65,12 @@ fn format_score(score: i32) -> String {
     }
 }
 
+/// Run an iterative-deepening search from the root position.
+///
+/// Returns the best move, its score, the last completed depth, and node count.
 fn search_root(
     pos: Chess,
+    mut history: RepHistory,
     params: GoParams,
     stop: &Arc<AtomicBool>,
     tt: &TranspositionTable,
@@ -72,46 +83,47 @@ fn search_root(
     let start = Instant::now();
     let deadline = compute_budget(&pos, params).map(|d| start + d);
     let max_depth = params.depth.unwrap_or(64);
+    let root_len = history.len();
 
-    let mut best_move: Option<Move> = legal_moves.first().cloned();
+    // Spawn a watchdog thread that flips `stop` once the deadline expires.
+    let done = Arc::new(AtomicBool::new(false));
+    if let Some(existing_deadline) = deadline {
+        let stop_copy = Arc::clone(stop);
+        let done_copy = Arc::clone(&done);
+        std::thread::spawn(move || {
+            while Instant::now() < existing_deadline {
+                if done_copy.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if !done_copy.load(Ordering::Relaxed) {
+                stop_copy.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+
+    let pos_hash = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).0;
+    let mut initial_moves = legal_moves.clone();
+    let initial_tt_move = tt::probe_tt(tt, pos_hash)
+        .and_then(|entry| tt::get_move_from_u16(&pos, entry.best_move, &legal_moves));
+    moves::order_moves(&mut initial_moves, initial_tt_move);
+
+    let mut best_move: Option<Move> = initial_moves.first().cloned();
     let mut best_score: i32 = -INF;
     let mut total_nodes: u64 = 0;
     let mut completed_depth: u32 = 0;
 
-    let pos_hash = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).0;
-
-    let legal_moves = pos.legal_moves();
-
+    // Iterative deepening; each iteration refines the best move ordering.
     'depth_loop: for depth in 1..=max_depth {
         if stop.load(Ordering::Relaxed) || deadline.is_some_and(|dl| Instant::now() >= dl) {
             break;
         }
 
-        if let Some(existing_deadline) = deadline {
-            let stop_copy = stop.clone();
-            std::thread::spawn(move || {
-                loop {
-                    std::thread::yield_now();
-
-                    if std::time::Instant::now() >= existing_deadline {
-                        stop_copy.store(true, Ordering::Relaxed);
-                        break;
-                    }
-                }
-            });
-        }
-
         let mut ordered_moves = legal_moves.clone();
-        let tt_data = tt::probe_tt(tt, pos_hash);
-
-        let tt_move: Option<Move>;
-
-        match tt_data {
-            None => tt_move = None,
-            Some(entry) => {
-                tt_move = tt::get_move_from_u16(&pos, entry.best_move, &legal_moves);
-            }
-        }
+        let tt_move = tt::probe_tt(tt, pos_hash)
+            .and_then(|entry| tt::get_move_from_u16(&pos, entry.best_move, &legal_moves))
+            .or_else(|| best_move.clone());
         moves::order_moves(&mut ordered_moves, tt_move);
 
         let mut iter_best_move: Option<Move> = None;
@@ -127,7 +139,7 @@ fn search_root(
             }
 
             let mut next_pos = pos.clone();
-            next_pos.play_unchecked(mv);
+            next_pos.play_unchecked(mv.clone());
 
             let score = -negamax(
                 -beta,
@@ -139,9 +151,11 @@ fn search_root(
                 stop,
                 &mut stopped,
                 tt,
+                &mut history,
+                root_len,
             );
 
-            if stop.load(Ordering::Relaxed) {
+            if stopped || stop.load(Ordering::Relaxed) {
                 break 'depth_loop;
             }
 
@@ -160,10 +174,9 @@ fn search_root(
             best_score = iter_best_score;
             completed_depth = depth;
 
-            let root_hash: u128 = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
             tt::store_tt(
                 tt,
-                root_hash,
+                pos_hash,
                 TTEntry {
                     score: best_score as i16,
                     best_move: shakmaty_move_to_u16(mv.clone()).get(),
@@ -173,6 +186,7 @@ fn search_root(
                 },
             );
 
+            // Report the principal variation after each completed depth.
             let pv = tt::pv_from_tt(tt, &pos, depth as usize);
             let pv_str = pv
                 .iter()
@@ -188,15 +202,19 @@ fn search_root(
             );
         }
 
+        // A proven mate cannot be improved by searching deeper.
         if best_score.abs() >= MATE_SCORE - (depth as i32) && params.depth.is_none() {
             break;
         }
     }
 
+    // Signal the watchdog thread to exit.
+    done.store(true, Ordering::Relaxed);
     (best_move, best_score, completed_depth, total_nodes)
 }
 
-fn parse_position(line: &str) -> Result<Chess, String> {
+/// Parse a UCI `position` command into a board and its repetition history.
+fn parse_position(line: &str) -> Result<(Chess, RepHistory), String> {
     let mut tokens = line.split_whitespace().skip(1);
     let mut pos = match tokens.next() {
         Some("startpos") => Chess::default(),
@@ -210,6 +228,10 @@ fn parse_position(line: &str) -> Result<Chess, String> {
         _ => return Err("expected startpos or fen".into()),
     };
 
+    let mut history = RepHistory::new();
+    history.push(pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
+
+    // Replay any moves listed after the `moves` keyword.
     if let Some(moves_idx) = line.find(" moves ") {
         for mv_str in line[moves_idx + 7..].split_whitespace() {
             let uci: UciMove = mv_str
@@ -219,12 +241,20 @@ fn parse_position(line: &str) -> Result<Chess, String> {
                 .to_move(&pos)
                 .map_err(|e| format!("illegal move {mv_str}: {e}"))?;
             pos.play_unchecked(mv);
+
+            // A pawn move or capture resets the halfmove clock; earlier
+            // positions can no longer be repeated.
+            if pos.halfmoves() == 0 {
+                history.clear();
+            }
+            history.push(pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
         }
     }
 
-    Ok(pos)
+    Ok((pos, history))
 }
 
+/// Parse a UCI `go` command into its search parameters.
 fn parse_go(line: &str) -> GoParams {
     let mut params = GoParams::default();
     let mut tokens = line.split_whitespace().skip(1);
@@ -244,14 +274,20 @@ fn parse_go(line: &str) -> GoParams {
     params
 }
 
+/// Main UCI protocol loop: read commands from stdin until `quit` or EOF.
 pub fn uci_loop() {
     let stdin = io::stdin();
     let mut pos = Chess::default();
+    let mut history = RepHistory::new();
+    history.push(pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
 
+    // Handle to the currently running search thread, if any.
     let mut search_handle: Option<JoinHandle<()>> = None;
     let mut search_stop = Arc::new(AtomicBool::new(true));
+    // Default to a 16 MiB transposition table.
     let mut tt = tt::new_tt((16 * 1024 * 1024) / std::mem::size_of::<AtomicU64>());
 
+    // Ask any active search to stop and wait for its thread to finish.
     let stop_current_search = |handle: &mut Option<JoinHandle<()>>, stop: &Arc<AtomicBool>| {
         stop.store(true, Ordering::Relaxed);
         if let Some(h) = handle.take() {
@@ -267,17 +303,22 @@ pub fn uci_loop() {
         }
 
         if line == "uci" {
-            println!("id name ShakmatyNegamax");
-            println!("id author You");
+            // Identify the engine and advertise supported options.
+            println!("id name Chess Today 0.1");
+            println!("id author Quickestx");
             println!("option name Hash type spin default 16 min 1 max 1024");
             println!("uciok");
         } else if line == "isready" {
             println!("readyok");
         } else if line == "ucinewgame" {
+            // Reset all game state and clear the transposition table.
             stop_current_search(&mut search_handle, &search_stop);
             pos = Chess::default();
+            history.clear();
+            history.push(pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
             tt::clear_tt(&tt);
         } else if line.starts_with("setoption ") {
+            // Support the `Hash` option (size in megabytes).
             stop_current_search(&mut search_handle, &search_stop);
             let mut tokens = line.split_whitespace().skip(1);
             if let (Some("name"), Some(name), Some("value"), Some(value)) =
@@ -292,35 +333,39 @@ pub fn uci_loop() {
                 }
             }
         } else if line.starts_with("position ") {
+            // Set up the board and history from a `startpos`/`fen` description.
             stop_current_search(&mut search_handle, &search_stop);
             match parse_position(line) {
-                Ok(new_pos) => pos = new_pos,
+                Ok((new_pos, new_history)) => {
+                    pos = new_pos;
+                    history = new_history;
+                }
                 Err(err) => eprintln!("info string {err}"),
             }
         } else if line == "go" || line.starts_with("go ") {
+            // Start a background search so the loop keeps reading commands.
             stop_current_search(&mut search_handle, &search_stop);
-
             let params = parse_go(line);
             let search_pos = pos.clone();
+            let search_history = history.clone();
             let stop_flag = Arc::new(AtomicBool::new(false));
             search_stop = Arc::clone(&stop_flag);
             let search_tt = Arc::clone(&tt);
-
             search_handle = Some(thread::spawn(move || {
                 let (best_move, _score, _depth, _nodes) =
-                    search_root(search_pos, params, &stop_flag, &search_tt);
+                    search_root(search_pos, search_history, params, &stop_flag, &search_tt);
                 match best_move {
                     Some(mv) => println!("bestmove {}", mv.to_uci(CastlingMode::Standard)),
                     None => println!("bestmove 0000"),
                 }
             }));
         } else if line == "stop" {
+            // Stop the ongoing search, which then prints `bestmove`.
             stop_current_search(&mut search_handle, &search_stop);
         } else if line == "quit" {
             stop_current_search(&mut search_handle, &search_stop);
             break;
         }
-
         let _ = io::stdout().flush();
     }
 }

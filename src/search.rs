@@ -7,11 +7,7 @@ use std::sync::atomic::AtomicBool;
 use shakmaty::{EnPassantMode, Move, Position, zobrist::Zobrist128};
 
 use crate::{
-    moves,
-    qsearch::qsearch,
-    tt::{
-        TTBound, TTEntry, TranspositionTable, probe_tt, shakmaty_move_to_u16, store_tt,
-    },
+    moves, qsearch::qsearch, repetition::{RepHistory, is_repetition}, tt::{TTBound, TTEntry, TranspositionTable, probe_tt, shakmaty_move_to_u16, store_tt},
 };
 
 pub fn negamax(
@@ -24,6 +20,8 @@ pub fn negamax(
     stop: &AtomicBool,
     stopped: &mut bool,
     tt: &TranspositionTable,
+    history: &mut RepHistory,
+    root_len: usize
 ) -> i32 {
     if (*node_count & 2047) == 2047 {
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -34,6 +32,12 @@ pub fn negamax(
     *node_count = node_count.saturating_add(1);
 
     let pos_hash: u128 = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
+    history.push(pos_hash);
+    if ply > 0 {
+        if pos.halfmoves() >= 100 || is_repetition(history, pos_hash, pos.halfmoves(), root_len) {
+            return 0;
+        }
+    }
 
     let mut tt_move_u16: u16 = 0;
     if let Some(entry) = probe_tt(tt, pos_hash) {
@@ -64,7 +68,7 @@ pub fn negamax(
 
     if legal_moves.is_empty() {
         if pos.is_check() {
-            return -MATE_SCORE+ply;
+            return -MATE_SCORE + ply;
         }
         return 0;
     }
@@ -90,7 +94,11 @@ pub fn negamax(
 
         let r: u32;
         if depth >= 3 && i >= 3 {
-            r = 2
+            if !mov.is_capture() && !mov.is_promotion() && !child.is_check() {
+                r = 2
+            } else {
+                r = 0;
+            }
         } else {
             r = 0;
         }
@@ -98,13 +106,15 @@ pub fn negamax(
         let score = -negamax(
             -beta,
             -alpha,
-            depth.saturating_sub(r+1),
+            depth.saturating_sub(r + 1),
             child,
             ply + 1,
             node_count,
             stop,
             stopped,
             tt,
+            history,
+            root_len
         );
 
         if *stopped {

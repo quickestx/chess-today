@@ -141,15 +141,15 @@
     ],
     "stats": {
         "V1 vs V2": {
-            "wins": 90,
-            "losses": 107,
-            "draws": 163,
-            "penta_WW": 6,
-            "penta_WD": 40,
-            "penta_WL": 38,
-            "penta_DD": 37,
-            "penta_LD": 49,
-            "penta_LL": 10
+            "wins": 224,
+            "losses": 246,
+            "draws": 358,
+            "penta_WW": 20,
+            "penta_WD": 88,
+            "penta_WL": 96,
+            "penta_DD": 82,
+            "penta_LD": 106,
+            "penta_LL": 22
         }
     }
 }

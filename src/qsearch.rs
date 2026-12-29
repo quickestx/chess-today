@@ -60,6 +60,7 @@ pub fn qsearch(
 
     if !in_check {
         moves = pos.capture_moves();
+        moves.extend(pos.promotion_moves());
     } else {
         moves = pos.legal_moves();
     }
