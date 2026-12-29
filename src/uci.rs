@@ -25,15 +25,12 @@ struct GoParams {
     infinite: bool,
 }
 
-/// Compute the time budget for the current search, or `None` if unbounded.
 fn compute_budget(pos: &Chess, params: GoParams) -> Option<Duration> {
-    // Infinite search: rely solely on external `stop`.
     if params.infinite {
         return None;
     }
-    // Fixed time control leaves a small safety margin so we answer in time.
     if let Some(ms) = params.movetime_ms {
-        return Some(Duration::from_millis(ms.saturating_sub(10).max(1)));
+        return Some(Duration::from_millis(ms.saturating_sub(50).max(1)));
     }
     let remaining = match pos.turn() {
         shakmaty::Color::White => params.wtime_ms,
@@ -44,9 +41,13 @@ fn compute_budget(pos: &Chess, params: GoParams) -> Option<Duration> {
         shakmaty::Color::Black => params.binc_ms.unwrap_or(0),
     };
 
-    let alloc = (remaining / 25) + (inc * 3 / 4);
-    let safe = alloc.min(remaining.saturating_sub(25)).max(10);
-    Some(Duration::from_millis(safe))
+    // Reserve at least 150ms for Windows sleep granularity + UCI I/O overhead
+    let max_safe = remaining.saturating_sub(150);
+    if max_safe <= 15 {
+        return Some(Duration::from_millis(5));
+    }
+    let alloc = (remaining / 30) + (inc / 2);
+    Some(Duration::from_millis(alloc.min(max_safe).max(5)))
 }
 
 /// Format an internal score as a UCI `score` field (mate distance or centipawns).
@@ -88,19 +89,16 @@ fn search_root(
     // Spawn a watchdog thread that flips `stop` once the deadline expires.
     let done = Arc::new(AtomicBool::new(false));
     if let Some(existing_deadline) = deadline {
-        let stop_copy = Arc::clone(stop);
-        let done_copy = Arc::clone(&done);
-        std::thread::spawn(move || {
-            while Instant::now() < existing_deadline {
-                if done_copy.load(Ordering::Relaxed) {
-                    return;
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        if let Some(budget) = compute_budget(&pos, params) {
+            let stop_copy = Arc::clone(stop);
+            std::thread::spawn(move || {
+                // Sleeps with 0% CPU; wakes immediately if `done_tx` drops when search_root exits!
+                if done_rx.recv_timeout(budget).is_err() {
+                    stop_copy.store(true, Ordering::Relaxed);
                 }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            if !done_copy.load(Ordering::Relaxed) {
-                stop_copy.store(true, Ordering::Relaxed);
-            }
-        });
+            });
+        }
     }
 
     let pos_hash = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).0;

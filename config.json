@@ -32,7 +32,7 @@
         "additional_lines_rgx": [],
         "event_name": "Fastchess Tournament",
         "site": "?",
-        "file": "builds\\sprt.pgn",
+        "file": "builds\\gauntlet.pgn",
         "notation": 0,
         "append_file": true,
         "track_nodes": false,
@@ -51,16 +51,16 @@
         "append_file": true
     },
     "sprt": {
-        "alpha": 0.05,
-        "beta": 0.05,
+        "alpha": 0.0,
+        "beta": 0.0,
         "elo0": 0.0,
-        "elo1": 10.0,
+        "elo1": 0.0,
         "model": "normalized",
-        "enabled": true
+        "enabled": false
     },
     "config_name": "config.json",
     "output": 0,
-    "seed": 13963109974219542615,
+    "seed": 15460806041720627251,
     "variant": 0,
     "type": 0,
     "gauntlet_seeds": 1,
@@ -69,7 +69,7 @@
     "wait": 0,
     "autosaveinterval": 20,
     "games": 2,
-    "rounds": 2500,
+    "rounds": 150,
     "concurrency": 4,
     "force_concurrency": false,
     "recover": true,
@@ -89,9 +89,9 @@
     },
     "engines": [
         {
-            "name": "V1",
+            "name": "V3",
             "dir": "",
-            "cmd": "builds/chess-today-v1.exe",
+            "cmd": "builds/chess-today-v3.exe",
             "args": "",
             "restart": false,
             "options": [
@@ -102,9 +102,9 @@
             ],
             "limit": {
                 "tc": {
-                    "increment": 80,
+                    "increment": 50,
                     "fixed_time": 0,
-                    "time": 8000,
+                    "time": 5000,
                     "moves": 0,
                     "timemargin": 0
                 },
@@ -127,9 +127,34 @@
             ],
             "limit": {
                 "tc": {
-                    "increment": 80,
+                    "increment": 50,
                     "fixed_time": 0,
-                    "time": 8000,
+                    "time": 5000,
+                    "moves": 0,
+                    "timemargin": 0
+                },
+                "nodes": 0,
+                "plies": 0
+            },
+            "variant": 0
+        },
+        {
+            "name": "V1",
+            "dir": "",
+            "cmd": "builds/chess-today-v1.exe",
+            "args": "",
+            "restart": false,
+            "options": [
+                [
+                    "Hash",
+                    "16"
+                ]
+            ],
+            "limit": {
+                "tc": {
+                    "increment": 50,
+                    "fixed_time": 0,
+                    "time": 5000,
                     "moves": 0,
                     "timemargin": 0
                 },
@@ -140,16 +165,38 @@
         }
     ],
     "stats": {
-        "V1 vs V2": {
-            "wins": 224,
-            "losses": 246,
-            "draws": 358,
-            "penta_WW": 20,
-            "penta_WD": 88,
-            "penta_WL": 96,
-            "penta_DD": 82,
-            "penta_LD": 106,
-            "penta_LL": 22
+        "V2 vs V1": {
+            "wins": 0,
+            "losses": 0,
+            "draws": 0,
+            "penta_WW": 0,
+            "penta_WD": 0,
+            "penta_WL": 0,
+            "penta_DD": 0,
+            "penta_LD": 0,
+            "penta_LL": 0
+        },
+        "V3 vs V1": {
+            "wins": 0,
+            "losses": 2,
+            "draws": 0,
+            "penta_WW": 0,
+            "penta_WD": 0,
+            "penta_WL": 0,
+            "penta_DD": 0,
+            "penta_LD": 0,
+            "penta_LL": 1
+        },
+        "V3 vs V2": {
+            "wins": 0,
+            "losses": 2,
+            "draws": 0,
+            "penta_WW": 0,
+            "penta_WD": 0,
+            "penta_WL": 0,
+            "penta_DD": 0,
+            "penta_LD": 0,
+            "penta_LL": 1
         }
     }
 }
