@@ -41,14 +41,16 @@ fn compute_budget(pos: &Chess, params: GoParams) -> Option<Duration> {
         shakmaty::Color::Black => params.binc_ms.unwrap_or(0),
     };
 
-    // Reserve at least 150ms for Windows sleep granularity + UCI I/O overhead
-    let max_safe = remaining.saturating_sub(150);
-    if max_safe <= 15 {
-        return Some(Duration::from_millis(5));
+    // If clock is below 150ms, spend only 1ms so we bank the increment!
+    if remaining <= 150 {
+        return Some(Duration::from_millis(1));
     }
+
+    let max_safe = remaining - 150;
     let alloc = (remaining / 30) + (inc / 2);
-    Some(Duration::from_millis(alloc.min(max_safe).max(5)))
+    Some(Duration::from_millis(alloc.min(max_safe).max(1)))
 }
+
 
 /// Format an internal score as a UCI `score` field (mate distance or centipawns).
 fn format_score(score: i32) -> String {
@@ -87,18 +89,17 @@ fn search_root(
     let root_len = history.len();
 
     // Spawn a watchdog thread that flips `stop` once the deadline expires.
-    let done = Arc::new(AtomicBool::new(false));
-    if let Some(existing_deadline) = deadline {
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        if let Some(budget) = compute_budget(&pos, params) {
-            let stop_copy = Arc::clone(stop);
-            std::thread::spawn(move || {
-                // Sleeps with 0% CPU; wakes immediately if `done_tx` drops when search_root exits!
-                if done_rx.recv_timeout(budget).is_err() {
-                    stop_copy.store(true, Ordering::Relaxed);
-                }
-            });
-        }
+    let (_done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    if let Some(budget) = compute_budget(&pos, params) {
+        let stop_copy = Arc::clone(stop);
+        std::thread::spawn(move || {
+            if matches!(
+                done_rx.recv_timeout(budget),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                stop_copy.store(true, Ordering::Relaxed);
+            }
+        });
     }
 
     let pos_hash = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).0;
@@ -205,9 +206,6 @@ fn search_root(
             break;
         }
     }
-
-    // Signal the watchdog thread to exit.
-    done.store(true, Ordering::Relaxed);
     (best_move, best_score, completed_depth, total_nodes)
 }
 

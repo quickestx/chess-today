@@ -10,7 +10,29 @@ use crate::{
     moves, qsearch::qsearch, repetition::{RepHistory, is_repetition}, tt::{TTBound, TTEntry, TranspositionTable, probe_tt, shakmaty_move_to_u16, store_tt},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub fn negamax(
+    alpha: i32,
+    beta: i32,
+    depth: u32,
+    pos: shakmaty::Chess,
+    ply: i32,
+    node_count: &mut u64,
+    stop: &AtomicBool,
+    stopped: &mut bool,
+    tt: &TranspositionTable,
+    history: &mut RepHistory,
+    root_len: usize,
+) -> i32 {
+    let score = negamax_impl(
+        alpha, beta, depth, pos, ply, node_count, stop, stopped, tt, history, root_len,
+    );
+    history.pop();
+    score
+}
+
+#[allow(clippy::too_many_arguments)]
+fn negamax_impl(
     mut alpha: i32,
     mut beta: i32,
     depth: u32,
@@ -23,6 +45,9 @@ pub fn negamax(
     history: &mut RepHistory,
     root_len: usize
 ) -> i32 {
+    let pos_hash: u128 = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
+    history.push(pos_hash);
+
     if (*node_count & 2047) == 2047 {
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             *stopped = true;
@@ -31,8 +56,6 @@ pub fn negamax(
     }
     *node_count = node_count.saturating_add(1);
 
-    let pos_hash: u128 = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
-    history.push(pos_hash);
     if ply > 0 {
         if pos.halfmoves() >= 100 || is_repetition(history, pos_hash, pos.halfmoves(), root_len) {
             return 0;
