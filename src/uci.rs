@@ -8,6 +8,7 @@ use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Move, Position, zobrist::Zobrist128};
 
+use crate::book::PolyglotBook;
 use crate::moves;
 use crate::repetition::RepHistory;
 use crate::search::{INF, MATE_BOUND, MATE_SCORE, negamax};
@@ -77,10 +78,21 @@ fn search_root(
     params: GoParams,
     stop: &Arc<AtomicBool>,
     tt: &TranspositionTable,
+    book: Option<&PolyglotBook>,
 ) -> (Option<Move>, i32, u32, u64) {
     let legal_moves = pos.legal_moves();
     if legal_moves.is_empty() {
         return (None, 0, 0, 0);
+    }
+
+    if let Some(book) = book {
+        let mut rng = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9e37_79b9_7f4a_7c15);
+        if let Some(mv) = book.lookup(&pos, &mut rng) {
+            return (Some(mv), 0, 0, 0);
+        }
     }
 
     let start = Instant::now();
@@ -103,10 +115,23 @@ fn search_root(
     }
 
     let pos_hash = pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).0;
+    let mut killers: moves::Killers = [[0; 2]; moves::MAX_PLY];
+    let mut countermoves: moves::CounterMoves = [[0; 64]; 6];
+    let mut history_table: moves::HistoryTable = [[[0; 64]; 64]; 2];
     let mut initial_moves = legal_moves.clone();
     let initial_tt_move = tt::probe_tt(tt, pos_hash)
         .and_then(|entry| tt::get_move_from_u16(&pos, entry.best_move, &legal_moves));
-    moves::order_moves(&mut initial_moves, initial_tt_move);
+    moves::order_moves(
+        &pos,
+        &mut initial_moves,
+        initial_tt_move,
+        &killers,
+        &countermoves,
+        None,
+        &history_table,
+        pos.turn(),
+        0,
+    );
 
     let mut best_move: Option<Move> = initial_moves.first().cloned();
     let mut best_score: i32 = -INF;
@@ -123,7 +148,17 @@ fn search_root(
         let tt_move = tt::probe_tt(tt, pos_hash)
             .and_then(|entry| tt::get_move_from_u16(&pos, entry.best_move, &legal_moves))
             .or_else(|| best_move.clone());
-        moves::order_moves(&mut ordered_moves, tt_move);
+        moves::order_moves(
+            &pos,
+            &mut ordered_moves,
+            tt_move,
+            &killers,
+            &countermoves,
+            None,
+            &history_table,
+            pos.turn(),
+            0,
+        );
 
         let mut iter_best_move: Option<Move> = None;
         let mut iter_best_score = -INF;
@@ -152,6 +187,11 @@ fn search_root(
                 tt,
                 &mut history,
                 root_len,
+                &mut killers,
+                &mut countermoves,
+                &mut history_table,
+                Some(&mv),
+                true
             );
 
             if stopped || stop.load(Ordering::Relaxed) {
@@ -186,7 +226,7 @@ fn search_root(
             );
 
             // Report the principal variation after each completed depth.
-            let pv = tt::pv_from_tt(tt, &pos, depth as usize);
+            let pv = tt::pv_from_tt(tt, &pos, depth as usize, history.as_slice());
             let pv_str = pv
                 .iter()
                 .map(|m| m.to_uci(CastlingMode::Standard).to_string())
@@ -282,6 +322,8 @@ pub fn uci_loop() {
     let mut search_stop = Arc::new(AtomicBool::new(true));
     // Default to a 16 MiB transposition table.
     let mut tt = tt::new_tt((16 * 1024 * 1024) / std::mem::size_of::<AtomicU64>());
+    // Auto-load the first Polyglot `.bin` in `books/`, if any.
+    let mut book: Option<Arc<PolyglotBook>> = PolyglotBook::load_default().map(Arc::new);
 
     // Ask any active search to stop and wait for its thread to finish.
     let stop_current_search = |handle: &mut Option<JoinHandle<()>>, stop: &Arc<AtomicBool>| {
@@ -303,6 +345,7 @@ pub fn uci_loop() {
             println!("id name Chess Today 0.1");
             println!("id author Quickestx");
             println!("option name Hash type spin default 16 min 1 max 1024");
+            println!("option name Book type string default auto");
             println!("uciok");
         } else if line == "isready" {
             println!("readyok");
@@ -314,17 +357,27 @@ pub fn uci_loop() {
             history.push(pos.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
             tt::clear_tt(&tt);
         } else if line.starts_with("setoption ") {
-            // Support the `Hash` option (size in megabytes).
+            // Support `Hash` (MiB) and `Book` (path, "auto", or "none").
             stop_current_search(&mut search_handle, &search_stop);
-            let mut tokens = line.split_whitespace().skip(1);
-            if let (Some("name"), Some(name), Some("value"), Some(value)) =
-                (tokens.next(), tokens.next(), tokens.next(), tokens.next())
-            {
+            let rest = line.strip_prefix("setoption ").unwrap_or("");
+            if let Some((name_part, value_part)) = rest.split_once(" value ") {
+                let name = name_part.trim().strip_prefix("name ").unwrap_or("").trim();
+                let value = value_part.trim().trim_matches('"');
                 if name.eq_ignore_ascii_case("hash") {
                     if let Ok(mb) = value.parse::<usize>() {
                         let bytes = mb.max(1) * 1024 * 1024;
                         let entries = bytes / std::mem::size_of::<AtomicU64>();
                         tt = tt::new_tt(entries);
+                    }
+                } else if name.eq_ignore_ascii_case("book") {
+                    if value.is_empty() || value.eq_ignore_ascii_case("auto") {
+                        book = PolyglotBook::load_default().map(Arc::new);
+                    } else if value.eq_ignore_ascii_case("none")
+                        || value.eq_ignore_ascii_case("off")
+                    {
+                        book = None;
+                    } else {
+                        book = PolyglotBook::open(value).map(Arc::new);
                     }
                 }
             }
@@ -347,9 +400,16 @@ pub fn uci_loop() {
             let stop_flag = Arc::new(AtomicBool::new(false));
             search_stop = Arc::clone(&stop_flag);
             let search_tt = Arc::clone(&tt);
+            let search_book = book.clone();
             search_handle = Some(thread::spawn(move || {
-                let (best_move, _score, _depth, _nodes) =
-                    search_root(search_pos, search_history, params, &stop_flag, &search_tt);
+                let (best_move, _score, _depth, _nodes) = search_root(
+                    search_pos,
+                    search_history,
+                    params,
+                    &stop_flag,
+                    &search_tt,
+                    search_book.as_deref(),
+                );
                 match best_move {
                     Some(mv) => println!("bestmove {}", mv.to_uci(CastlingMode::Standard)),
                     None => println!("bestmove 0000"),

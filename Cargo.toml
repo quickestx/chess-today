@@ -11,3 +11,4 @@ codegen-units = 1
 [dependencies]
 arrayvec = "0.7.9"
 shakmaty = "0.30.1"
+shakmaty-syzygy = "0.28.1"

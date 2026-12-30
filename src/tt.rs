@@ -1,4 +1,5 @@
 use std::{
+    collections::{HashMap, HashSet},
     num::NonZeroU16,
     sync::{
         Arc,
@@ -138,22 +139,64 @@ pub fn probe_tt(tt: &TranspositionTable, hash: u128) -> Option<TTEntry> {
     Some(entry)
 }
 
-pub fn pv_from_tt(tt: &TranspositionTable, pos: &Chess, max_len: usize) -> Vec<Move> {
+/// Reconstruct the principal variation from the transposition table.
+///
+/// `history` holds the Zobrist hashes of all positions in the current game up
+/// to and including `pos`, so repetition counts include the actual game history.
+pub fn pv_from_tt(
+    tt: &TranspositionTable,
+    pos: &Chess,
+    max_len: usize,
+    history: &[u128],
+) -> Vec<Move> {
     let mut pv = Vec::new();
     let mut cur = pos.clone();
+
+    let mut counts: HashMap<u128, u8> = HashMap::new();
+    for &hash in history {
+        *counts.entry(hash).or_insert(0) += 1;
+    }
+
+    let mut pv_seen: HashSet<u128> = HashSet::new();
+    pv_seen.insert(cur.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into());
+
     for _ in 0..max_len {
         let hash: u128 = cur.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
+
+        // Do not extend a PV from a terminal or drawn position.
+        let legal_moves = cur.legal_moves();
+        if legal_moves.is_empty()
+            || cur.halfmoves() >= 100
+            || counts.get(&hash).copied().unwrap_or(0) >= 3
+        {
+            break;
+        }
+
         let Some(entry) = probe_tt(tt, hash) else {
             break;
         };
         if entry.best_move == 0 {
             break;
         }
-        let Some(mv) = get_move_from_u16(&cur, entry.best_move, &cur.legal_moves()) else {
+        let Some(mv) = get_move_from_u16(&cur, entry.best_move, &legal_moves) else {
             break;
         };
-        cur.play_unchecked(mv.clone());
+
+        let mut next = cur.clone();
+        next.play_unchecked(mv.clone());
+        let next_hash: u128 = next.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
+
+        // Do not follow TT cycles or repeat a position inside the PV.
+        if pv_seen.contains(&next_hash) {
+            break;
+        }
+
         pv.push(mv);
+        pv_seen.insert(next_hash);
+        let count = counts.entry(next_hash).or_insert(0);
+        *count = count.saturating_add(1);
+        cur = next;
     }
+
     pv
 }

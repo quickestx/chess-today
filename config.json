@@ -32,7 +32,7 @@
         "additional_lines_rgx": [],
         "event_name": "Fastchess Tournament",
         "site": "?",
-        "file": "builds\\sprt_v3.pgn",
+        "file": "",
         "notation": 0,
         "append_file": true,
         "track_nodes": false,
@@ -51,28 +51,28 @@
         "append_file": true
     },
     "sprt": {
-        "alpha": 0.05,
-        "beta": 0.05,
+        "alpha": 0.0,
+        "beta": 0.0,
         "elo0": 0.0,
-        "elo1": 10.0,
+        "elo1": 0.0,
         "model": "normalized",
-        "enabled": true
+        "enabled": false
     },
     "config_name": "config.json",
     "output": 0,
-    "seed": 6824475815205660434,
+    "seed": 9088849636591134693,
     "variant": 0,
-    "type": 0,
+    "type": 1,
     "gauntlet_seeds": 1,
     "ratinginterval": 10,
     "scoreinterval": 1,
     "wait": 0,
     "autosaveinterval": 20,
     "games": 2,
-    "rounds": 500,
+    "rounds": 30,
     "concurrency": 4,
     "force_concurrency": false,
-    "recover": true,
+    "recover": false,
     "noswap": false,
     "reverse": false,
     "report_penta": true,
@@ -89,9 +89,9 @@
     },
     "engines": [
         {
-            "name": "V3",
+            "name": "ChessToday-0.4",
             "dir": "",
-            "cmd": "builds/chess-today-v3.exe",
+            "cmd": "builds/chess-today-v4.exe",
             "args": "",
             "restart": false,
             "options": [
@@ -114,12 +114,53 @@
             "variant": 0
         },
         {
-            "name": "V2",
+            "name": "SF-2000",
             "dir": "",
-            "cmd": "builds/chess-today-v2.exe",
+            "cmd": "C:\\Users\\henry\\Downloads\\stockfish-windows-x86-64-universal\\stockfish\\stockfish-windows-x86-64-universal.exe",
             "args": "",
             "restart": false,
             "options": [
+                [
+                    "UCI_LimitStrength",
+                    "true"
+                ],
+                [
+                    "UCI_Elo",
+                    "2000"
+                ],
+                [
+                    "Hash",
+                    "16"
+                ]
+            ],
+            "limit": {
+                "tc": {
+                    "increment": 50,
+                    "fixed_time": 0,
+                    "time": 5000,
+                    "moves": 0,
+                    "timemargin": 0
+                },
+                "nodes": 0,
+                "plies": 0
+            },
+            "variant": 0
+        },
+        {
+            "name": "SF-2200",
+            "dir": "",
+            "cmd": "C:\\Users\\henry\\Downloads\\stockfish-windows-x86-64-universal\\stockfish\\stockfish-windows-x86-64-universal.exe",
+            "args": "",
+            "restart": false,
+            "options": [
+                [
+                    "UCI_LimitStrength",
+                    "true"
+                ],
+                [
+                    "UCI_Elo",
+                    "2200"
+                ],
                 [
                     "Hash",
                     "16"
@@ -140,16 +181,38 @@
         }
     ],
     "stats": {
-        "V3 vs V2": {
+        "SF-2000 vs SF-2200": {
             "wins": 0,
-            "losses": 20,
+            "losses": 0,
             "draws": 0,
             "penta_WW": 0,
             "penta_WD": 0,
             "penta_WL": 0,
             "penta_DD": 0,
             "penta_LD": 0,
+            "penta_LL": 0
+        },
+        "ChessToday-0.4 vs SF-2200": {
+            "wins": 18,
+            "losses": 34,
+            "draws": 8,
+            "penta_WW": 3,
+            "penta_WD": 1,
+            "penta_WL": 11,
+            "penta_DD": 2,
+            "penta_LD": 3,
             "penta_LL": 10
+        },
+        "ChessToday-0.4 vs SF-2000": {
+            "wins": 33,
+            "losses": 22,
+            "draws": 5,
+            "penta_WW": 11,
+            "penta_WD": 2,
+            "penta_WL": 9,
+            "penta_DD": 1,
+            "penta_LD": 1,
+            "penta_LL": 6
         }
     }
 }

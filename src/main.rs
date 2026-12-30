@@ -4,6 +4,7 @@ pub mod moves;
 pub mod qsearch;
 pub mod uci;
 pub mod tt;
+pub mod book;
 pub mod repetition;
 
 fn main() {
