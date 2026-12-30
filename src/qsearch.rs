@@ -38,6 +38,7 @@ fn is_late_endgame(board: &Board) -> bool {
     white_pieces.is_empty() || black_pieces.is_empty()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn qsearch(
     pos: &Chess,
     mut alpha: i32,
@@ -52,11 +53,11 @@ pub fn qsearch(
     history_table: &HistoryTable,
     prev_mv: Option<&Move>,
 ) -> i32 {
-    if (*node_count & 2047) == 2047 {
-        if stop.load(std::sync::atomic::Ordering::Relaxed) {
-            *stopped = true;
-            return 0;
-        }
+    if (*node_count & 2047) == 2047
+        && stop.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        *stopped = true;
+        return 0;
     }
     *node_count = node_count.saturating_add(1);
 
@@ -126,7 +127,7 @@ pub fn qsearch(
     let tt_move: Option<Move> = if tt_move_u16 != 0 {
         moves
             .iter()
-            .find(|mv| shakmaty_move_to_u16((*mv).clone()).get() == tt_move_u16)
+            .find(|mv| shakmaty_move_to_u16(**mv).get() == tt_move_u16)
             .cloned()
     } else {
         None
@@ -182,5 +183,5 @@ pub fn qsearch(
         }
     }
 
-    return alpha;
+    alpha
 }

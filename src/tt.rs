@@ -56,18 +56,16 @@ pub fn shakmaty_move_to_u16(mov: shakmaty::Move) -> NonZeroU16 {
 
     promotion &= 3;
 
-    return match NonZeroU16::new(promotion | to << 2 | from << 8) {
+    match NonZeroU16::new(promotion | to << 2 | from << 8) {
         Some(val) => val,
         None => unreachable!(),
-    };
+    }
 }
 
 pub fn get_move_from_u16(_pos: &shakmaty::Chess, move_data: u16, legal_moves: &MoveList) -> Option<shakmaty::Move> {
-    let mov = legal_moves
+    legal_moves
         .into_iter().cloned()
-        .find(|mov| shakmaty_move_to_u16(mov.clone()).get() == move_data);
-
-    mov
+        .find(|mov| shakmaty_move_to_u16(*mov).get() == move_data)
 }
 
 #[derive(Clone, Copy)]
@@ -183,7 +181,7 @@ pub fn pv_from_tt(
         };
 
         let mut next = cur.clone();
-        next.play_unchecked(mv.clone());
+        next.play_unchecked(mv);
         let next_hash: u128 = next.zobrist_hash::<Zobrist128>(EnPassantMode::Legal).into();
 
         // Do not follow TT cycles or repeat a position inside the PV.

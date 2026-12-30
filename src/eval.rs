@@ -176,8 +176,8 @@ pub fn evaluate(pos: &shakmaty::Chess) -> i32 {
         }
     }
 
-    mg += king_shield_mg(&board, Color::White);
-    mg -= king_shield_mg(&board, Color::Black);
+    mg += king_shield_mg(board, Color::White);
+    mg -= king_shield_mg(board, Color::Black);
 
     let phase = (board.knights().count() + board.bishops().count() + 2 * board.rooks().count() + 4 * board.queens().count()).min(24) as i32;
 
@@ -211,5 +211,5 @@ fn king_shield_mg(board: &Board, color: Color) -> i32 {
     if shield_pawns == 0 {
         return -10;
     }
-    return 0;
+    0
 }

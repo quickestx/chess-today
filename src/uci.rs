@@ -147,7 +147,7 @@ fn search_root(
         let mut ordered_moves = legal_moves.clone();
         let tt_move = tt::probe_tt(tt, pos_hash)
             .and_then(|entry| tt::get_move_from_u16(&pos, entry.best_move, &legal_moves))
-            .or_else(|| best_move.clone());
+            .or(best_move);
         moves::order_moves(
             &pos,
             &mut ordered_moves,
@@ -173,7 +173,7 @@ fn search_root(
             }
 
             let mut next_pos = pos.clone();
-            next_pos.play_unchecked(mv.clone());
+            next_pos.play_unchecked(mv);
 
             let score = -negamax(
                 -beta,
@@ -200,7 +200,7 @@ fn search_root(
 
             if score > iter_best_score {
                 iter_best_score = score;
-                iter_best_move = Some(mv.clone());
+                iter_best_move = Some(mv);
             }
             if score > alpha {
                 alpha = score;
@@ -209,7 +209,7 @@ fn search_root(
 
         total_nodes = total_nodes.saturating_add(iter_nodes);
         if let Some(mv) = iter_best_move {
-            best_move = Some(mv.clone());
+            best_move = Some(mv);
             best_score = iter_best_score;
             completed_depth = depth;
 
@@ -218,7 +218,7 @@ fn search_root(
                 pos_hash,
                 TTEntry {
                     score: best_score as i16,
-                    best_move: shakmaty_move_to_u16(mv.clone()).get(),
+                    best_move: shakmaty_move_to_u16(mv).get(),
                     depth: depth as u8,
                     zobrist_data: 0,
                     bound: TTBound::Exact,

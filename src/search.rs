@@ -48,19 +48,19 @@ pub fn negamax(
     history.push(pos_hash);
 
     let score = (|| {
-        if (*node_count & 2047) == 2047 {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                *stopped = true;
-                return 0;
-            }
+        if (*node_count & 2047) == 2047
+            && stop.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            *stopped = true;
+            return 0;
         }
         *node_count = node_count.saturating_add(1);
 
-        if ply > 0 {
-            if pos.halfmoves() >= 100 || is_repetition(history, pos_hash, pos.halfmoves(), root_len)
-            {
-                return draw_score(ply);
-            }
+        if ply > 0
+            && (pos.halfmoves() >= 100
+                || is_repetition(history, pos_hash, pos.halfmoves(), root_len))
+        {
+            return draw_score(ply);
         }
 
         let mut tt_move_u16: u16 = 0;
@@ -109,40 +109,40 @@ pub fn negamax(
 
         if do_null && !in_check && !is_pv && depth >= 3 && has_non_pawn_material {
             let static_eval = eval::evaluate(&pos);
-            if static_eval >= beta {
-                if let Ok(null_pos) = pos.clone().swap_turn() {
-                    let r = 2 + (depth >= 6) as u32;
-                    let null_depth = depth.saturating_sub(1 + r);
+            if static_eval >= beta
+                && let Ok(null_pos) = pos.clone().swap_turn()
+            {
+                let r = 2 + (depth >= 6) as u32;
+                let null_depth = depth.saturating_sub(1 + r);
 
-                    let null_score = -negamax(
-                        -beta,
-                        -beta + 1,
-                        null_depth,
-                        null_pos,
-                        ply + 1,
-                        node_count,
-                        stop,
-                        stopped,
-                        tt,
-                        history,
-                        root_len,
-                        killers,
-                        countermoves,
-                        history_table,
-                        None,
-                        false,
-                    );
+                let null_score = -negamax(
+                    -beta,
+                    -beta + 1,
+                    null_depth,
+                    null_pos,
+                    ply + 1,
+                    node_count,
+                    stop,
+                    stopped,
+                    tt,
+                    history,
+                    root_len,
+                    killers,
+                    countermoves,
+                    history_table,
+                    None,
+                    false,
+                );
 
-                    if *stopped {
-                        return 0;
+                if *stopped {
+                    return 0;
+                }
+
+                if null_score >= beta {
+                    if null_score >= MATE_SCORE - 256 {
+                        return beta;
                     }
-
-                    if null_score >= beta {
-                        if null_score >= MATE_SCORE - 256 {
-                            return beta;
-                        }
-                        return null_score;
-                    }
+                    return null_score;
                 }
             }
         }
@@ -159,7 +159,7 @@ pub fn negamax(
         let tt_move: Option<Move> = if tt_move_u16 != 0 {
             legal_moves
                 .iter()
-                .find(|mv| shakmaty_move_to_u16((*mv).clone()).get() == tt_move_u16)
+                .find(|mv| shakmaty_move_to_u16(**mv).get() == tt_move_u16)
                 .cloned()
         } else {
             None
@@ -271,7 +271,7 @@ pub fn negamax(
 
             if alpha >= beta {
                 if is_quiet {
-                    let mv_u16 = crate::tt::shakmaty_move_to_u16(mov.clone()).get();
+                    let mv_u16 = crate::tt::shakmaty_move_to_u16(mov).get();
                     moves::store_killer(killers, ply as usize, mv_u16);
                     moves::store_countermove(countermoves, prev_mv, mv_u16);
                     moves::update_history(

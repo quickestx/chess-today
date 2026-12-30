@@ -177,7 +177,7 @@ pub fn score_move(
 
     // Quiet moves: range [-16_384 .. +90_000], safely below captures (100_000+)
     if score == 0 {
-        let mv_u16 = shakmaty_move_to_u16(mv.clone()).get();
+        let mv_u16 = shakmaty_move_to_u16(*mv).get();
         if mv_u16 == ply_killers[0] {
             score = 90_000;
         } else if mv_u16 == ply_killers[1] {
@@ -225,9 +225,9 @@ pub fn order_moves(
     for i in 0..len {
         let mut best_idx = i;
         let mut best_score = scores[i];
-        for j in (i + 1)..len {
-            if scores[j] > best_score {
-                best_score = scores[j];
+        for (j, &s) in scores.iter().enumerate().take(len).skip(i + 1) {
+            if s > best_score {
+                best_score = s;
                 best_idx = j;
             }
         }

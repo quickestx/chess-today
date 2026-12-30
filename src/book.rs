@@ -84,11 +84,11 @@ impl PolyglotBook {
         let mut i = lo;
         while i < count && self.key(i) == key {
             let w = self.weight(i) as u64;
-            if w > 0 {
-                if let Some(mv) = decode_move(self.raw_move(i), pos) {
-                    candidates.push((mv, w));
-                    total += w;
-                }
+            if w > 0
+                && let Some(mv) = decode_move(self.raw_move(i), pos)
+            {
+                candidates.push((mv, w));
+                total += w;
             }
             i += 1;
         }

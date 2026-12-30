@@ -34,3 +34,4 @@ rustc-ice-*.txt
 /config.yml
 /lichess-bot/
 /run-bot.ps1
+/lichess_bot_auto_logs
